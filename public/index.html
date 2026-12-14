@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>مدير المجلدات والصور</title>
+<style>
+  * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, sans-serif; }
+  body { margin: 0; background: #f3f4f6; height: 100vh; display: flex; flex-direction: column; }
+  #login-screen {
+    position: fixed; inset: 0; background: #0f172a; display: flex;
+    align-items: center; justify-content: center; z-index: 1000;
+  }
+  .login-box {
+    background: white; padding: 2rem; border-radius: 14px; width: 90%; max-width: 380px; text-align: center;
+  }
+  .login-box input {
+    width: 100%; padding: 12px; margin: 12px 0; border: 1px solid #cbd5e1; border-radius: 8px; text-align: center;
+  }
+  .btn {
+    background: #2563eb; color: white; border: none; padding: 12px; width: 100%;
+    border-radius: 8px; cursor: pointer; font-weight: bold;
+  }
+  #app { display: none; flex-direction: column; height: 100vh; }
+  header {
+    background: white; padding: 12px 20px; border-bottom: 1px solid #e2e8f0;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  }
+  .tool-btn {
+    background: white; border: 1px solid #cbd5e1; padding: 8px 14px;
+    border-radius: 8px; cursor: pointer; margin-left: 6px;
+  }
+  .tool-btn:hover { background: #eff6ff; border-color: #2563eb; }
+  .breadcrumb { background: #e2e8f0; padding: 8px 20px; font-size: 14px; }
+  .crumb { cursor: pointer; color: #2563eb; font-weight: bold; }
+  #workspace {
+    flex: 1; padding: 20px; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px; align-content: start;
+  }
+  .item {
+    background: white; border: 1px solid #e2e8f0; border-radius: 12px;
+    padding: 15px 10px; text-align: center; cursor: pointer; position: relative;
+  }
+  .item:hover { border-color: #2563eb; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+  .folder-icon { font-size: 52px; }
+  .img-thumb { width: 100%; height: 85px; object-fit: cover; border-radius: 8px; }
+  .actions { position: absolute; top: 5px; left: 5px; display: none; gap: 3px; }
+  .item:hover .actions { display: flex; }
+  .mini { border: 1px solid #cbd5e1; background: white; border-radius: 4px; cursor: pointer; font-size: 11px; }
+  #modal {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+    align-items: center; justify-content: center; z-index: 2000;
+  }
+  #modal img { max-width: 90%; max-height: 85vh; border-radius: 8px; }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+  <div class="login-box">
+    <h2>🔒 دخول الخزنة</h2>
+    <p id="err" style="color:#dc2626; font-size:14px;"></p>
+    <input type="password" id="pass" placeholder="أدخل كلمة المرور..." onkeypress="if(event.key==='Enter') login()">
+    <button class="btn" onclick="login()">دخول</button>
+    <p><a href="#" onclick="forgot()" style="font-size:13px; color:#2563eb;">نسيت كلمة السر؟</a></p>
+  </div>
+</div>
+
+<div id="app">
+  <header>
+    <div>
+      <button class="tool-btn" onclick="createFolder()">📂 مجلد جديد</button>
+      <button class="tool-btn" onclick="document.getElementById('up').click()">🖼️ إضافة صور</button>
+      <input type="file" id="up" multiple accept="image/*" style="display:none" onchange="uploadFiles(event)">
+    </div>
+    <button class="tool-btn" style="color:#dc2626" onclick="location.reload()">🔒 خروج</button>
+  </header>
+  <div class="breadcrumb" id="breadcrumb"></div>
+  <div id="workspace"></div>
+</div>
+
+<div id="modal" onclick="this.style.display='none'"><img id="modal-img"></div>
+
+<script>
+let currentMode = "";
+let currentPath = "";
+
+async function api(endpoint, body) {
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  return res.json();
+}
+
+async function login() {
+  const password = document.getElementById("pass").value;
+  const data = await api("/api/login", { password });
+  if (data.ok) {
+    currentMode = data.mode;
+    document.getElementById("login-screen").style.display = "none";
+    document.getElementById("app").style.display = "flex";
+    loadFolder();
+  } else {
+    document.getElementById("err").innerText = data.message;
+    document.getElementById("pass").value = "";
+  }
+}
+
+async function forgot() {
+  const data = await api("/api/forgot", {});
+  alert(data.message);
+}
+
+async function loadFolder() {
+  renderBreadcrumb();
+  const data = await api("/api/list", { mode: currentMode, subPath: currentPath });
+  const ws = document.getElementById("workspace");
+  ws.innerHTML = "";
+
+  data.folders.forEach(f => {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.ondragover = e => e.preventDefault();
+    div.ondrop = e => dropInto(e, f.name);
+    div.ondblclick = () => {
+      currentPath = currentPath ? `${currentPath}/${f.name}` : f.name;
+      loadFolder();
+    };
+    div.innerHTML = `
+      <div class="actions">
+        <button class="mini" onclick="event.stopPropagation(); renameItem('${f.name}', true)">✏️</button>
+        <button class="mini" onclick="event.stopPropagation(); deleteItem('${f.name}', true)">🗑️</button>
+      </div>
+      <div class="folder-icon">📂</div>
+      <div>${f.name}</div>
+    `;
+    ws.appendChild(div);
+  });
+
+  for (const file of data.files) {
+    const imgData = await api("/api/image", { mode: currentMode, subPath: currentPath, fileName: file.name });
+    const div = document.createElement("div");
+    div.className = "item";
+    div.draggable = true;
+    div.ondragstart = e => e.dataTransfer.setData("text/plain", JSON.stringify({ name: file.name, isFolder: false }));
+    div.onclick = () => {
+      document.getElementById("modal-img").src = imgData.dataUrl;
+      document.getElementById("modal").style.display = "flex";
+    };
+    div.innerHTML = `
+      <div class="actions">
+        <button class="mini" onclick="event.stopPropagation(); renameItem('${file.name}', false)">✏️</button>
+        <button class="mini" onclick="event.stopPropagation(); deleteItem('${file.name}', false)">🗑️</button>
+      </div>
+      <img class="img-thumb" src="${imgData.dataUrl}">
+      <div style="font-size:13px; margin-top:5px;">${file.name}</div>
+    `;
+    ws.appendChild(div);
+  }
+}
+
+function renderBreadcrumb() {
+  const parts = currentPath ? currentPath.split("/") : [];
+  let html = `<span class="crumb" onclick="currentPath=''; loadFolder()">الرئيسية</span>`;
+  let acc = "";
+  parts.forEach(p => {
+    acc = acc ? `${acc}/${p}` : p;
+    const target = acc;
+    html += ` / <span class="crumb" onclick="currentPath='${target}'; loadFolder()">${p}</span>`;
+  });
+  document.getElementById("breadcrumb").innerHTML = html;
+}
+
+async function createFolder() {
+  const folderName = prompt("اسم المجلد الجديد:");
+  if (!folderName) return;
+  await api("/api/folder", { mode: currentMode, subPath: currentPath, folderName });
+  loadFolder();
+}
+
+function uploadFiles(e) {
+  Array.from(e.target.files).forEach(file => {
+    const reader = new FileReader();
+    reader.onload = async ev => {
+      await api("/api/upload", {
+        mode: currentMode,
+        subPath: currentPath,
+        fileName: file.name,
+        base64Data: ev.target.result
+      });
+      loadFolder();
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function renameItem(oldName, isFolder) {
+  const newName = prompt("الاسم الجديد:", oldName);
+  if (!newName || newName === oldName) return;
+  await api("/api/move-rename", {
+    mode: currentMode, oldSubPath: currentPath, oldName,
+    newSubPath: currentPath, newName, isFolder
+  });
+  loadFolder();
+}
+
+async function dropInto(e, targetFolder) {
+  e.preventDefault();
+  const item = JSON.parse(e.dataTransfer.getData("text/plain"));
+  const newSubPath = currentPath ? `${currentPath}/${targetFolder}` : targetFolder;
+  await api("/api/move-rename", {
+    mode: currentMode, oldSubPath: currentPath, oldName: item.name,
+    newSubPath, newName: item.name, isFolder: item.isFolder
+  });
+  loadFolder();
+}
+
+async function deleteItem(name, isFolder) {
+  if (!confirm("تأكيد الحذف؟")) return;
+  await api("/api/delete", { mode: currentMode, subPath: currentPath, name, isFolder });
+  loadFolder();
+}
+</script>
+</body>
+</html>

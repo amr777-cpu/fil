@@ -10,8 +10,8 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // غيّر هذه القيم لكلمات خاصة بك
-const REAL_PASSWORD = "ChangeMe123!";
-const ENCRYPTION_KEY = crypto.createHash("sha256").update("SecretKey_2026_Vault").digest();
+const REAL_PASSWORD = "Amrkassem00771!;";
+const ENCRYPTION_KEY = crypto.createHash("sha256").update("S.ecretKey").digest();
 const RECOVERY_EMAIL = "kassmeamr@gmail.com";
 
 const REAL_DIR = path.join(__dirname, "storage_real");
